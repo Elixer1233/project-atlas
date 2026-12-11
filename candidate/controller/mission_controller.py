@@ -9,12 +9,11 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "sdk" / "python"))
 from atlas_client import AtlasClient  # noqa: E402
 
-FAST, SLOW = 0.7, 0.4            # speedScale values (must stay <= 1.0)
-HOVER = 0.20                     # hover height above pick/place point
+FAST, SLOW = 1.0, 1.0            # speedScale values (must stay <= 1.0)
+HOVER = 0.12                     # hover height above pick/place point
 CLEAR = 0.01                     # clearance demanded on transit routes (empty gripper)
-XS = (0.30, 0.45, 0.60, 0.72)    # candidate detour distances from the base
-ZS = (0.40, 0.55, 0.70, 0.90)    # candidate transit heights
-
+XS = (0.50, 0.42, 0.60, 0.30, 0.72)    # try station-line x=0.50 before pulling in/out
+ZS = (0.38, 0.48, 0.58, 0.70, 0.90)    # candidate transit heights (0.38/0.48 fit efficiency_corridor)
 
 def d(r):
     return r.get("data", r)
@@ -55,13 +54,13 @@ class Arm:
         return ok, f"colliding={x.get('colliding')} minClearance={clr}"
 
     def routes(self, cur, goal):
-        yield []                                             # 1. straight there
-        for z in ZS:                                         # 2. lift, cross over, lower
-            yield [(cur[0], cur[1], z), (goal[0], goal[1], z)]
-        for x in XS:                                         # 3. via a middle point
+        yield []                                             # 1. straight there (1 move)
+        for x in XS:                                         # 2. via a middle point (2 moves)
             for z in ZS:
                 yield [(x, 0.0, z)]
-        for x in XS:                                         # 4. lift, go around, lower
+        for z in ZS:                                         # 3. lift, cross over, lower (3 moves)
+            yield [(cur[0], cur[1], z), (goal[0], goal[1], z)]
+        for x in XS:                                         # 4. lift, go around, lower (4 moves)
             for z in ZS:
                 yield [(cur[0], cur[1], z), (x, 0.0, z), (goal[0], goal[1], z)]
 
@@ -124,31 +123,34 @@ def run_mission(c: AtlasClient) -> None:
     dest = env["destination"]["position"]
     print(f"[mission] {env['scenarioId']} | obstacles: {len(env['obstacles'])}", flush=True)
 
-    # ---------------- PICK (retry on slip) ----------------
-    held, yaw = False, 0.0
+    # ---------------- PICK (approach once, retry slip in-place) ----------------
+    arm.clear = CLEAR
+    pos, yaw = read_object(c, oid)
+    hover = [pos[0], pos[1], pos[2] + HOVER]
+    print(f"[pick] object at {[round(v, 3) for v in pos]}", flush=True)
+    if not arm.go(hover, yaw):
+        print("[pick] no safe route to hover point", flush=True)
+        return
+    if not arm.go(pos, yaw, SLOW, direct_only=True):
+        print("[pick] cannot descend safely", flush=True)
+        return
+
+    held = False
     for attempt in range(1, 5):
-        arm.clear = CLEAR
-        pos, yaw = read_object(c, oid)
-        hover = [pos[0], pos[1], pos[2] + HOVER]
-        print(f"[pick] attempt {attempt}, object at {[round(v, 3) for v in pos]}", flush=True)
-        if not arm.go(hover, yaw):
-            print("[pick] no safe route to hover point", flush=True)
-            break
-        if not arm.go(pos, yaw, SLOW, direct_only=True):
-            print("[pick] cannot descend safely", flush=True)
-            break
         r = c.close_gripper()
-        print("[pick] closeGripper ->", r.get("code"), flush=True)
+        print(f"[pick] attempt {attempt} closeGripper ->", r.get("code"), flush=True)
         if r.get("ok") and holding(c, oid):
             arm.clear = 0.0                      # box now touches the jaws
             arm.go(hover, yaw, SLOW, direct_only=True)
             if holding(c, oid):
                 held = True
                 break
-        print("[pick] grip failed -> reopen and retry", flush=True)
+        print("[pick] grip failed -> reopen and retry in-place", flush=True)
         c.open_gripper()
-        arm.clear = CLEAR
-        arm.go(hover, yaw, SLOW, direct_only=True)
+        pos, yaw = read_object(c, oid)
+        tcp_now = arm.state()["endEffectorPose"]["position"]
+        if math.dist(tcp_now, pos) > 0.005:
+            arm.go(pos, yaw, SLOW, direct_only=True)
     if not held:
         print("[error] could not pick the object", flush=True)
         return
@@ -176,14 +178,12 @@ def run_mission(c: AtlasClient) -> None:
         return
     r = c.open_gripper()
     print("[place] openGripper ->", r.get("code"), flush=True)
-    arm.go([base[0], base[1], base[2] + HOVER], yaw, SLOW, direct_only=True)
     print("[done]", d(c.get_mission_status()).get("reason"), flush=True)
 
 
 if __name__ == "__main__":
-    atlas = AtlasClient()
+    client = AtlasClient()
     try:
-        run_mission(atlas)
-    except Exception as e:
-        print("[error]", repr(e), flush=True)
-        raise
+        run_mission(client)
+    finally:
+        client.close()

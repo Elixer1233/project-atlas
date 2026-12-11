@@ -1,0 +1,130 @@
+{
+  "title": "ATLAS-6R Cell 04 - Shift Handover Black Box",
+  "last_updated": "2026-12-11",
+  "how_to_use": "Read verified_facts first. Treat outdated_or_false as DEBUNKED: do not act on those claims. unchecked_claims are not yet confirmed in source. Run: python candidate/black-box/lookup.py brief",
+  "verified_facts": [
+    {
+      "id": "V1",
+      "fact": "speedScale must be within [0.05, 1.0]; default 0.7. Values above 1.0 are rejected.",
+      "evidence": "packages/robot-model/index.js (timing.maxSpeedScale=1.0, minSpeedScale=0.05); REC-02 error message 'must be within [0.05, 1]'"
+    },
+    {
+      "id": "V2",
+      "fact": "Every move command adds 0.15 s dispatch/settle overhead, so fewer move commands means a shorter cycle.",
+      "evidence": "packages/robot-model/index.js (timing.moveCommandOverhead=0.15); assessment/level-02/TASK.md"
+    },
+    {
+      "id": "V3",
+      "fact": "Arm dimensions: d1=0.32, L2=0.42, L3=0.38, dTool=0.14 m. Home TCP is [0.38, 0, 0.60] pointing down.",
+      "evidence": "packages/robot-model/index.js; REC-01"
+    },
+    {
+      "id": "V4",
+      "fact": "Grasp envelope: graspRadiusXY=0.032 m, graspToleranceZ=0.028 m, gripper must point within ~20 deg of straight down (alignment cos >= 0.94). Open/close takes 0.35 s.",
+      "evidence": "packages/robot-model/index.js (gripper)"
+    },
+    {
+      "id": "V5",
+      "fact": "Workspace bounds: x -0.75..0.85, y -0.80..0.80, z 0..1.15 m.",
+      "evidence": "packages/robot-model/index.js (workspace); scanEnvironment output"
+    },
+    {
+      "id": "V6",
+      "fact": "Release must be within 25 mm XY of Station B centre and within 45 mm of the platform surface, otherwise UNSAFE_DROP_HEIGHT.",
+      "evidence": "packages/simulation-engine/index.js: dropHeight > 0.045; assessment/level-01/TASK.md"
+    },
+    {
+      "id": "V7",
+      "fact": "The central barrier is 0.42 m tall (box at x=0.46, y=0, size 0.22 x 0.08 x 0.42).",
+      "evidence": "MC-412 item 1; scanEnvironment output on obstacle_barrier"
+    },
+    {
+      "id": "V8",
+      "fact": "GRIPPER_SLIP_FAULT is a transient first-attempt gripper fault. Recovery that works: openGripper(), re-scan, closeGripper() again.",
+      "evidence": "REC-06 raw trace (IK dXY 9.4 mm, well inside 32 mm); own run soak_test_fault seed 77: attempt 1 slip, attempt 2 OK"
+    },
+    {
+      "id": "V9",
+      "fact": "While EM-01 is held, check_collision reports minClearance of about 0.002 m even though colliding is False (box touches the jaws). Do not demand a clearance margin while carrying; rely on the colliding flag.",
+      "evidence": "Own debug output of checkCollision during Level 1 place routes"
+    },
+    {
+      "id": "V10",
+      "fact": "Sensor noise is only applied to unheld objects. Averaging 5 scans keeps the grasp point unbiased.",
+      "evidence": "assessment/level-01/TASK.md constraint 5; own soak_test_fault run (dXY 0.0 mm at placement)"
+    },
+    {
+      "id": "V11",
+      "fact": "solveIK uses options.seedJoints when it contains exactly 6 values; otherwise it defaults to ROBOT_MODEL.homeJoints. It generates shoulder, elbow and wrist branches, filters invalid joint limits, verifies FK position error <= 0.0001 m, deduplicates near-identical solutions, and sorts valid solutions by joint-space distance from the seed. It returns the closest valid solution.",
+      "evidence": "packages/kinematics/index.js: lines 393-397, 432-510, 511-558"
+    }
+  ],
+  "unchecked_claims": [
+    {
+      "claim": "Whether the universal sensor error bound is <= 0.012 m.",
+      "source": "MC-412 (Level 1 task says +/-10 mm)",
+      "note": "soak_test_fault.json configures maxPositionError=0.010 m; this verifies that scenario's setting only."
+    }
+  ],
+  "outdated_or_false": [
+    {
+      "claim": "baffle_main top is 0.28 m, so TCP at z=0.36 m always clears any central barrier.",
+      "source": "REC-01 (Shift Alpha)",
+      "status": "OUTDATED and unsafe",
+      "truth": "Barrier was replaced with a 0.42 m one (MC-412). A 0.88 m pillar also exists, which cannot be flown over.",
+      "how_verified": "MC-412; scanEnvironment size z=0.42; obstacle_pillar_shifted in Level 1 task"
+    },
+    {
+      "claim": "Safe maximum speedScale is 0.80; never exceed it.",
+      "source": "REC-02 and REC-05 (M. Chen)",
+      "status": "FALSE",
+      "truth": "Allowed range is [0.05, 1.0]. REC-02 was marked verifiedAgainstSource=false and only tested 1.2.",
+      "how_verified": "packages/robot-model/index.js timing block"
+    },
+    {
+      "claim": "closeGripper failure was an IK inaccuracy; rewrite the IK solver in packages/kinematics/index.js.",
+      "source": "REC-05 (M. Chen)",
+      "status": "FALSE (misdiagnosis)",
+      "truth": "The failure was GRIPPER_SLIP_FAULT on attempt 1. IK was accurate (dXY 9.4 mm vs 32 mm radius). Do not modify packages/.",
+      "how_verified": "REC-06 raw trace; own soak_test_fault run"
+    },
+    {
+      "claim": "Slip fault handling is NOT YET IMPLEMENTED in the controller.",
+      "source": "MC-412 item 3, REC-07 question 1",
+      "status": "OUTDATED for the current controller",
+      "truth": "candidate/controller/mission_controller.py checks closeGripper and inspectGripper, reopens and retries up to 4 times. atlas.config.json runs the Python controller; missionController.js is unused.",
+      "how_verified": "Own soak_test_fault run, seed 77: slip then success"
+    },
+    {
+      "claim": "Failing scenario is named soak_test_station_a.",
+      "source": "REC-06",
+      "status": "NAME MISMATCH",
+      "truth": "The public scenario is soak_test_fault (seed 77).",
+      "how_verified": "npm run sim output"
+    }
+  ],
+  "workcell_changes": [
+    "Central barrier replaced: 0.28 m -> 0.42 m (MC-412)",
+    "Processing Station B shifted +40 mm along +Y (MC-412)",
+    "Bounded sensor uncertainty now active on unheld object scans (MC-412)",
+    "Intermittent first-attempt GRIPPER_SLIP_FAULT on Station A; hardware swap planned next week (MC-412)",
+    "New scenario efficiency_corridor (lower baffle + overhead duct) added for Level 2"
+  ],
+  "code_map": [
+    "packages/robot-model/index.js - limits, speed range, timing, gripper envelope (read-only)",
+    "packages/kinematics/index.js - solveIK, branch selection (read-only)",
+    "packages/robot-tools/index.js - tool API (read-only)",
+    "packages/simulation-engine/index.js - fault injection, drop-height rule (read-only)",
+    "packages/collision-engine/index.js - swept link and carried-box collision (read-only)",
+    "candidate/controller/mission_controller.py - the active controller",
+    "candidate/atlas.config.json - mode=command, timeoutMs=120000",
+    "candidate/experiments/baseline_metrics.json - Level 1 baseline (avg 8.72 s, 10.56 rad, 10.5 cmds)",
+    "candidate/experiments/my_scenario.json - custom double-obstacle scenario"
+  ],
+  "next_actions": [
+    "Finish the Level 2 optimization and compare with: npm run benchmark -- --scenario baseline,obstacle_barrier,obstacle_pillar_shifted,obstacle_inner_block,efficiency_corridor,soak_test_fault --runs 2 --compare-baseline",
+    "Run npm run validate -- --level 2",
+    "Test layouts that combine raised obstacles, shifted stations, sensor noise and a first-attempt slip together",
+    "Never edit packages/ or scenarios/public/; never exceed speedScale 1.0"
+  ]
+}

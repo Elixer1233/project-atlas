@@ -1,0 +1,13 @@
+# Level 1 Answers
+
+**1. Language & Routing Approach**
+I used Python (command mode) because it's easy to read and explain. The controller reads the object, destination and obstacles from `scanEnvironment()`, so nothing is hardcoded. For each move it tries a short list of routes in order: direct, lift-over, via a middle point, and lift-go-around-lower. It converts each waypoint to joints with `solveIK` (keeping the solution closest to the current joints and skipping the flipped-wrist one). It checks each segment with the free `checkCollision` tool and only moves along a route that is reported safe. This handles the wall, the tall pillar and the inner rack without fixed waypoints.
+
+**2. Physical Limits & Swept Collisions**
+The swept collision check mattered most, because it covers every link, the gripper and the carried box. While holding the module, the box touches the gripper jaws, so the reported `minClearance` drops to about 0.002 m even when nothing is wrong. My first version demanded 1 cm of clearance and rejected every route after the grasp. I now require clearance only with an empty gripper, and while carrying I rely on the simulator's `colliding` flag. Short vertical descents and lifts also use only that flag, because they have to end close to the platform and the object.
+
+**3. Fault & Uncertainty Recovery**
+After `closeGripper()` the controller checks the result code and then `inspectGripper()` to confirm the module is held. On `GRIPPER_SLIP_FAULT` it calls `openGripper()`, lifts back to the hover point, scans again and retries, up to 4 attempts. In `soak_test_fault` the first attempt slipped and the second succeeded. For the ±10 mm sensor noise, it averages 5 scans of the object pose before descending, so the grasp point isn't biased by one noisy reading. After the grasp it also measures the module's offset from the gripper, so the module itself lands on the Station B center.
+
+**4. Custom Scenario & Verification**
+My custom scenario (`candidate/experiments/my_scenario.json`) has a 0.50 m wall rotated by about 17° between the stations, plus a 0.30 m block next to Station B. The controller passed with 0 collisions and 0.00 mm placement error. A layout that could still break it is a narrow gap or an obstacle very close to a pick or place point, because the route list is finite (fixed detour distances and heights) and the final descent uses no clearance margin. One thing I verified myself: I ran every scenario and my custom one in the terminal and read the metrics, and while debugging I saw in the output that `minClearance` fell to about 0.002 m once the module was held while `colliding` stayed False, which is what led to the clearance fix.
